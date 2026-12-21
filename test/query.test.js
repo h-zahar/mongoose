@@ -4031,6 +4031,38 @@ describe('Query', function() {
     assert.strictEqual(doc.user.id, user._id.toString());
   });
 
+  it('removes the version key with lean({ versionKey: false }) when using populate', async function() {
+    const User = db.model('User', Schema({ name: String }));
+    const Test = db.model('Test', Schema({ name: String, user: { type: 'ObjectId', ref: 'User' } }));
+
+    const user = await User.create({ name: 'John Smith' });
+    await Test.create({ name: 'test', user });
+
+    const expected = { name: 'test', user: { name: 'John Smith' } };
+    const query = () => Test.findOne().select('-_id').populate({ path: 'user', select: '-_id' }).lean({ versionKey: false });
+
+    const [doc] = await Test.find().select('-_id').populate({ path: 'user', select: '-_id' }).lean({ versionKey: false });
+    assert.deepStrictEqual(doc, expected);
+    assert.deepStrictEqual(await query(), expected);
+    assert.deepStrictEqual(await query().cursor().next(), expected);
+    assert.deepStrictEqual(await query().batchSize(1).cursor().next(), expected);
+
+    const updated = await Test.findOneAndUpdate({}, { name: 'test' }, { returnDocument: 'after', projection: '-_id' }).
+      populate({ path: 'user', select: '-_id' }).
+      lean({ versionKey: false });
+    assert.deepStrictEqual(updated, expected);
+  });
+
+  it('handles lean({ versionKey: false }) with includeResultMetadata when no document matches', async function() {
+    const Test = db.model('Test', Schema({ name: String }));
+
+    for (const op of ['findOneAndUpdate', 'findOneAndReplace', 'findOneAndDelete']) {
+      const args = op === 'findOneAndDelete' ? [{ name: 'missing' }] : [{ name: 'missing' }, { name: 'test' }];
+      const res = await Test[op](...args, { includeResultMetadata: true }).lean({ versionKey: false });
+      assert.strictEqual(res.value, null, op);
+    }
+  });
+
   it('applies a lean transform exactly once to each deeply nested subdocument', async function() {
     const leafSchema = Schema({ name: String });
     const Test = db.model('Test', Schema({
